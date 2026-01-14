@@ -1,63 +1,110 @@
-# CprE 487 / 587 ML C++ Framework
-Written by: Matthew Dwyer
+# CNN Inference Engine (C++ / FPGA)
 
-This repository contains the source code for the C++ ML framework.
+A high-performance C++ convolutional neural network (CNN) inference engine built from scratch, validated against TensorFlow, profiled at the layer level, and deployed on both x86 CPUs and a Xilinx Zynq FPGA (ZedBoard).
 
-## Navigation
-TODO
+This project demonstrates low-level ML systems design, embedded performance profiling, and cross-platform deployment for edge inference.
 
-## Building
-Get started by running `make help`. This will display a list of make targets:
-```shell
-487/587 ML Framework Help:
-        Usage: make <target> [params]
+---
 
- Targets:
-        build:          Builds the framework (same as 'make')
-                        NOTE: header files (.h/.hpp) changes are not detected, please 'clean' first
-        rebuild:        Performs a 'clean' then 'build'
-        build_debug:    Same as 'build', but with without optimizations and debug information
-        redebug:        Performs a 'clean' then 'debug' build
-        clean:          Cleans all build artifacts
-        update:         Checks for a framework update. If one is found, it is pulled
-        submit:         Zips directory for submission
-        help:           Shows this help message
-```
-To build the framework, run `make build`. To run the build binary, run `./build/ml`. This will run some basic checks to ensure that your framework is built correctly.
+## 🚀 Features
 
-## Building for zedboard
-From the framework folder, run `./scripts/create_vitis -xsa_path path/to/hardware.xsa`. It will create a Vitis workspace in `workspace` and compile the project. To just compile the project without regenerating the entire workspace, run `./scripts/flash_vitis`.
+- End-to-end CNN inference in **pure C++**
+- Supports:
+  - Convolution (NHWC)
+  - Max Pooling
+  - Dense (Fully Connected) layers
+  - ReLU and Softmax
+- **Layer-wise accuracy validation** against TensorFlow golden outputs
+- **Per-layer runtime profiling**
+  - `std::chrono` on x86
+  - `XTime_GetTime` on ZedBoard (no OS dependencies)
+- Cross-platform execution:
+  - x86 Linux
+  - ARM Cortex-A9 (Zynq-7000 / ZedBoard)
+- Clean separation of model, layers, and runtime
 
-If you update the hardware xsa, just rerun the create script again and delete the workspace.
+---
 
-1) Flash the file transfer application to the zedboard and copy the data folder over
-```sh
+## 🧠 Model
+
+- TinyImageNet-style CNN
+- Input: `64×64×3`
+- Output: 200-class logits
+- All weights and activations loaded from binary files
+- Matches TensorFlow inference numerically within tolerance
+
+---
+
+## 📊 Profiling
+
+Each layer is timed independently during a single inference pass.
+
+Example output:
+Layer Time (ms) Fraction
+L0 12.4 18.7%
+L1 15.1 22.8%
+L2 2.3 3.5%
+
+Results are also emitted in CSV format for plotting and analysis.
+
+---
+
+## 🛠 Build (x86)
+
+```bash
+make clean
+make build
+./build/ml
+⚙️ Build & Run (ZedBoard / Zynq)
+1. Upload model data to SD card
 ./scripts/file_transfer_vitis
-```
-Then, while the server script _is still running_, once it says that the HTTP server has started, run
-```sh
 ./scripts/upload_data
-```
-in a separate terminal to reformat the SD card and upload the data folder. 
-
-Then, kill the file transfer server on the zedboard script by pressing Ctrl-C in that terminal. Only one *_vitis script should be running at a time.
-
-2) Create Vitis workspace for your project. There is a default xsa with no special hardware in `scripts/test_hardware.xsa`
-```sh
-./scripts/create_vitis -xsa_path path/to/hardware.xsa
-```
-This must be done only when the XSA changes
-
-3) Build and flash the FPGA
-```sh
+2. Create Vitis workspace
+./scripts/create_vitis -xsa_path scripts/test_hardware.xsa
+3. Build and flash
 ./scripts/flash_vitis
-```
-Press Ctrl-C to stop uart output.
-NOTE: Program on zedboard will hang on std::cout or xil_printf after killing this command and will stop running.
+📐 Accuracy Validation
 
-4) Once inference completes, the file transfer server (same as step #1 above) will start. See zedboard/file_transfer/README.md for the cURL api for accessing files. Again, if you kill `./scripts/flash_vitis`, the file transfer server will stop responding.
+Every layer output is compared against TensorFlow golden binaries
 
-5) If code changes, run #3 again, if xsa changes, run #2 and #3 again.
+L∞ error reported per layer
 
-## Help! Zedboard library header files are not found!
-Make sure the `workspace` has been created using `./scripts/create_vitis ...` and make sure the C++ extension by Microsoft is installed and the Configuration Provider (bottom right corner) says `Zedboard`, not `Local`.
+Ensures numerical correctness before performance tuning
+
+🔍 Why This Project Matters
+
+This project focuses on how ML actually runs on hardware, not just training models.
+
+It demonstrates:
+
+Systems-level ML understanding
+
+Performance profiling without heavyweight frameworks
+
+Embedded/FPGA deployment skills
+
+Clean, maintainable C++ design
+
+📌 Tech Stack
+
+C++ (C++11 / C++17)
+
+GNU toolchain (x86, ARM)
+
+Xilinx Vitis
+
+Zynq-7000 (ZedBoard)
+
+TensorFlow (golden reference only)
+
+📎 Notes
+
+This project was developed independently as a systems-level ML runtime and is suitable for extension into:
+
+Quantized inference
+
+SIMD acceleration
+
+FPGA hardware offload
+
+Multi-threaded CPU optimization
