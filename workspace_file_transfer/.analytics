@@ -1,0 +1,4 @@
+timestamp=[2025-09-18 21:47:07], mode=PLATFORM_REPOSITORY_INIT, duration=0:00:02.199, duration_ms=2199, data={}
+timestamp=[2025-09-18 21:47:24], mode=APP_CREATION, duration=0:00:16.007, duration_ms=16007, data={name=mlp, project_type=sdk, os=standalone, processor=ps7_cortexa9, runtime=cpp, platform=mlp_platform, application_type=application}
+timestamp=[2025-09-18 21:48:29], mode=PLATFORM_GENERATION, duration=0:00:28.706, duration_ms=28706, data={name=mlp_platform}
+timestamp=[2025-09-18 21:48:32], mode=BUILD, duration=0:00:01.474, duration_ms=1474, data={name=mlp, configuration=Debug, clean_build=false}
