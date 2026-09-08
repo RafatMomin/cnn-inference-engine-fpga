@@ -1,63 +1,118 @@
-# CprE 487 / 587 ML C++ Framework
-Written by: Matthew Dwyer
+# cnn-inference-engine-fpga
 
-This repository contains the source code for the C++ ML framework.
+A C++ CNN inference engine with a tiled, cache-aware convolution path and a fixed-point numeric
+core, built to run unmodified on an x86 host or a Zynq FPGA (ZedBoard) through Vitis.
 
-## Navigation
-TODO
+![C++](https://img.shields.io/badge/C%2B%2B-11-2563EB?style=flat-square&logo=cplusplus&logoColor=white)
+![Vitis](https://img.shields.io/badge/Vitis-Zynq--7000-2563EB?style=flat-square)
+![Target](https://img.shields.io/badge/Targets-x86%20%2F%20ZedBoard-2563EB?style=flat-square)
 
-## Building
-Get started by running `make help`. This will display a list of make targets:
-```shell
-487/587 ML Framework Help:
-        Usage: make <target> [params]
+Built on top of the CprE 487/587 (Iowa State University) course ML framework (base build system
+and `Model`/`Layer` abstractions by Matthew Dwyer). The tiled and threaded compute paths in
+`src/layers/Convolutional.cpp`, the profiling harness, and the ZedBoard deployment are my work for
+the course.
 
- Targets:
-        build:          Builds the framework (same as 'make')
-                        NOTE: header files (.h/.hpp) changes are not detected, please 'clean' first
-        rebuild:        Performs a 'clean' then 'build'
-        build_debug:    Same as 'build', but with without optimizations and debug information
-        redebug:        Performs a 'clean' then 'debug' build
-        clean:          Cleans all build artifacts
-        update:         Checks for a framework update. If one is found, it is pulled
-        submit:         Zips directory for submission
-        help:           Shows this help message
+---
+
+## What this is
+
+The framework runs the same CNN through four selectable compute strategies per layer
+(`Layer::InfType`): `NAIVE`, `THREADED`, `TILED`, and `SIMD`. The interesting one is `TILED`:
+
+```cpp
+// src/layers/Convolutional.cpp
+const std::size_t Th = 8, Tw = 8;
+
+for (std::size_t oh0=0; oh0<Ho; oh0+=Th) {
+    for (std::size_t ow0=0; ow0<Wo; ow0+=Tw) {
+        // ... compute an 8x8 block of output pixels, across all output
+        // channels, before moving to the next block ...
 ```
-To build the framework, run `make build`. To run the build binary, run `./build/ml`. This will run some basic checks to ensure that your framework is built correctly.
 
-## Building for zedboard
-From the framework folder, run `./scripts/create_vitis -xsa_path path/to/hardware.xsa`. It will create a Vitis workspace in `workspace` and compile the project. To just compile the project without regenerating the entire workspace, run `./scripts/flash_vitis`.
+Instead of sweeping the naive loop order (output channel, then row, then column), the convolution
+is restructured to finish an 8×8 tile of output pixels — across all output channels — before
+moving to the next tile. That keeps the input activations and weights needed for one tile resident
+in cache for longer, instead of streaming through memory once per output channel.
 
-If you update the hardware xsa, just rerun the create script again and delete the workspace.
+Numeric values move through the pipeline as `fixed<I, F>` fixed-point types (`src/Fixed.h`), not
+floats, so the same arithmetic maps cleanly onto both an x86 ALU and a resource-constrained FPGA
+target.
 
-1) Flash the file transfer application to the zedboard and copy the data folder over
+## Architecture
+
+```mermaid
+flowchart TD
+    IMG["Input image<br/>data/image_N.bin"] --> L0["Layer 0..10<br/>Conv / Pool / Dense (via Model)"]
+    L0 -->|"InfType::NAIVE"| NAIVE["Naive loop order<br/>Convolutional::computeNaive"]
+    L0 -->|"InfType::THREADED"| THR["std::thread pool<br/>Convolutional::computeThreaded"]
+    L0 -->|"InfType::TILED"| TIL["8x8 output tiling<br/>Convolutional::computeTiled"]
+    NAIVE --> OUT["Layer output"]
+    THR --> OUT
+    TIL --> OUT
+    OUT --> PROF["ML::runProfiling()<br/>per-layer ms + CSV"]
+    OUT -.same binary, no code changes.-> ZED["Zynq / ZedBoard<br/>via Vitis"]
+    OUT -.-> X86["x86 host"]
+```
+
+## Build & run
+
+**x86 host:**
 ```sh
-./scripts/file_transfer_vitis
+make build          # builds ./build/ml
+./build/ml          # runs ML::runProfiling() and prints per-layer timing
 ```
-Then, while the server script _is still running_, once it says that the HTTP server has started, run
+
+**Zynq / ZedBoard**, from the framework root:
 ```sh
-./scripts/upload_data
+./scripts/create_vitis -xsa_path path/to/hardware.xsa   # one-time Vitis workspace setup
+./scripts/file_transfer_vitis                            # flash the file-transfer app, then
+./scripts/upload_data                                    # push data/ onto the SD card
+./scripts/flash_vitis                                    # build + flash the actual inference app
 ```
-in a separate terminal to reformat the SD card and upload the data folder. 
+Full detail (including the file-transfer cURL API) is in `scripts/README.md`.
 
-Then, kill the file transfer server on the zedboard script by pressing Ctrl-C in that terminal. Only one *_vitis script should be running at a time.
+## Reproducing performance numbers
 
-2) Create Vitis workspace for your project. There is a default xsa with no special hardware in `scripts/test_hardware.xsa`
-```sh
-./scripts/create_vitis -xsa_path path/to/hardware.xsa
+`ML::runProfiling()` (in `src/ML.cpp`) times each of the 11 layers with `std::chrono` on x86 or
+`XTime_GetTime` on the Zynq target, after a warm-up pass, and prints both a human-readable table
+and a `CSV_LAYER_FRACTIONS` block. As shipped, `profile_single_inference()` hardcodes
+`Layer::InfType::NAIVE` — to compare against the tiled path, change that line to
+`Layer::InfType::TILED`, rebuild, and re-run.
+
+**No speedup number is reported in this README.** The repo has a raw `perf.data` capture from an
+earlier profiling run, but no committed, human-readable report of what it measured, and the
+`NAIVE` vs. `TILED` comparison above isn't wired up to run automatically. The honest next step is
+to run both paths through `runProfiling()` back to back and commit the CSV output here — not to
+repeat an old headline number that this repo can't currently reproduce on its own.
+
+## Repository layout
+
 ```
-This must be done only when the XSA changes
-
-3) Build and flash the FPGA
-```sh
-./scripts/flash_vitis
+cnn-inference-engine-fpga/
+├── src/
+│   ├── layers/
+│   │   ├── Layer.h / Layer.cpp        Abstract layer interface (NAIVE/THREADED/TILED/SIMD)
+│   │   ├── Convolutional.h / .cpp     Conv layer — naive, threaded, and 8x8-tiled compute paths
+│   │   ├── Dense.h, MaxPooling.h, Softmax.h
+│   ├── Model.h / Model.cpp            Loads a layer stack, dispatches inference by InfType
+│   ├── Fixed.h                        Fixed-point numeric type used throughout the pipeline
+│   ├── ML.cpp                         Entry point + profiling harness (runProfiling)
+│   └── Utils.h / Utils.cpp            Logging, Timer, path helpers
+├── data/
+│   ├── image_0.bin, image_1.bin, image_2.bin    Sample inputs
+│   └── model/                          Conv/dense weights and biases
+├── scripts/                            Vitis workspace + ZedBoard flashing scripts
+└── Makefile                             x86 build (make build / make help)
 ```
-Press Ctrl-C to stop uart output.
-NOTE: Program on zedboard will hang on std::cout or xil_printf after killing this command and will stop running.
 
-4) Once inference completes, the file transfer server (same as step #1 above) will start. See zedboard/file_transfer/README.md for the cURL api for accessing files. Again, if you kill `./scripts/flash_vitis`, the file transfer server will stop responding.
+## Limitations & next steps
 
-5) If code changes, run #3 again, if xsa changes, run #2 and #3 again.
-
-## Help! Zedboard library header files are not found!
-Make sure the `workspace` has been created using `./scripts/create_vitis ...` and make sure the C++ extension by Microsoft is installed and the Configuration Provider (bottom right corner) says `Zedboard`, not `Local`.
+- The `NAIVE` vs. `TILED` comparison requires manually editing `profile_single_inference()` and
+  rebuilding — it isn't a single command yet.
+- No committed results file. Re-running the profiler for both paths and checking in the CSV output
+  (or a small script that runs both and diffs them) would make the tiling win verifiable from the
+  repo alone, instead of asserted from memory.
+- `computeSIMD` currently just falls back to `computeNaive` — SIMD is a real gap, not an
+  implemented-but-unmeasured path.
+- No automated test comparing `TILED` output against `NAIVE` output for numerical correctness —
+  worth adding before trusting the optimized path for anything beyond profiling.
